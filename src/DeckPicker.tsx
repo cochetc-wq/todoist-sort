@@ -1,0 +1,109 @@
+import { useState } from "preact/hooks";
+import type { Project } from "./api";
+import { loadSelectedProjects, saveSelectedProjects } from "./storage";
+
+export type DeckChoice = { kind: "overdue-today" } | { kind: "projects"; projectIds: string[] };
+
+type Props = {
+  projects: Project[];
+  onStart: (choice: DeckChoice) => void;
+  onForgetToken: () => void;
+};
+
+// Projects in the same order and nesting as in Todoist.
+function flatten(projects: Project[]): { project: Project; depth: number }[] {
+  const children = new Map<string | null, Project[]>();
+  for (const p of projects) {
+    if (p.is_archived) continue;
+    const key = p.parent_id ?? null;
+    children.set(key, [...(children.get(key) ?? []), p]);
+  }
+  const out: { project: Project; depth: number }[] = [];
+  const walk = (parent: string | null, depth: number) => {
+    const list = (children.get(parent) ?? []).sort(
+      (a, b) => Number(!!b.inbox_project) - Number(!!a.inbox_project) || a.child_order - b.child_order,
+    );
+    for (const p of list) {
+      out.push({ project: p, depth });
+      walk(p.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return out;
+}
+
+// Case- and accent-insensitive: "evolution" finds "ÉVOLUTION", "elec" finds "Électricité".
+const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
+
+export function DeckPicker({ projects, onStart, onForgetToken }: Props) {
+  const [query, setQuery] = useState("");
+  const existing = new Set(projects.map((p) => p.id));
+  // Drop remembered projects that no longer exist.
+  const [selected, setSelected] = useState(() => new Set(loadSelectedProjects().filter((id) => existing.has(id))));
+
+  function toggle(id: string) {
+    const next = new Set(selected);
+    next.has(id) ? next.delete(id) : next.add(id);
+    setSelected(next);
+    saveSelectedProjects([...next]);
+  }
+
+  return (
+    <main class="screen">
+      <h1>Todoist Sort</h1>
+
+      <button class="primary big" onClick={() => onStart({ kind: "overdue-today" })}>
+        Review Overdue + Today
+      </button>
+
+      <div class="picker-head">
+        <h2>Or review projects</h2>
+        {selected.size > 0 && (
+          <button
+            class="link"
+            id="clear-selection"
+            onClick={() => {
+              setSelected(new Set());
+              saveSelectedProjects([]);
+            }}
+          >
+            Clear selection
+          </button>
+        )}
+      </div>
+      <input
+        id="project-search"
+        type="search"
+        placeholder="Search projects"
+        autocomplete="off"
+        value={query}
+        onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
+      />
+      <ul class="projects">
+        {flatten(projects)
+          .filter(({ project }) => normalize(project.name).includes(normalize(query.trim())))
+          .map(({ project, depth }) => (
+          <li key={project.id} style={{ paddingLeft: `${depth * 1.25}rem` }}>
+            <label>
+              <input type="checkbox" checked={selected.has(project.id)} onChange={() => toggle(project.id)} />
+              <span>{project.name}</span>
+            </label>
+          </li>
+        ))}
+      </ul>
+
+      <div class="sticky-bottom">
+        <button
+          class="primary big"
+          disabled={selected.size === 0}
+          onClick={() => onStart({ kind: "projects", projectIds: [...selected] })}
+        >
+          Review {selected.size} project{selected.size === 1 ? "" : "s"}
+        </button>
+        <button class="link" onClick={onForgetToken}>
+          Forget token
+        </button>
+      </div>
+    </main>
+  );
+}
