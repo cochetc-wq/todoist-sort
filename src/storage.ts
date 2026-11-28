@@ -15,3 +15,16 @@ export function loadSelectedProjects(): string[] {
   }
 }
 export const saveSelectedProjects = (ids: string[]) => localStorage.setItem(PROJECTS_KEY, JSON.stringify(ids));
+
+// Collapsed projects in the picker. null = never changed in this browser (then Todoist's own state is used).
+const COLLAPSED_KEY = "todoist-sort.collapsedProjects";
+
+export function loadCollapsed(): string[] | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "null");
+    return Array.isArray(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+export const saveCollapsed = (ids: string[]) => localStorage.setItem(COLLAPSED_KEY, JSON.stringify(ids));

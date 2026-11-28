@@ -1,6 +1,6 @@
 import { useState } from "preact/hooks";
 import type { Project } from "./api";
-import { loadSelectedProjects, saveSelectedProjects } from "./storage";
+import { loadCollapsed, loadSelectedProjects, saveCollapsed, saveSelectedProjects } from "./storage";
 
 export type DeckChoice = { kind: "overdue-today" } | { kind: "projects"; projectIds: string[] };
 
@@ -10,22 +10,28 @@ type Props = {
   onForgetToken: () => void;
 };
 
-// Projects in the same order and nesting as in Todoist.
-function flatten(projects: Project[]): { project: Project; depth: number }[] {
+type Row = { project: Project; depth: number; descendants: string[] };
+
+// Projects in the same order and nesting as in Todoist. Children of collapsed projects are skipped
+// unless showAll (used while searching, so matches inside collapsed projects still appear).
+function flatten(projects: Project[], collapsed: Set<string>, showAll: boolean): Row[] {
   const children = new Map<string | null, Project[]>();
   for (const p of projects) {
     if (p.is_archived) continue;
     const key = p.parent_id ?? null;
     children.set(key, [...(children.get(key) ?? []), p]);
   }
-  const out: { project: Project; depth: number }[] = [];
-  const walk = (parent: string | null, depth: number) => {
-    const list = (children.get(parent) ?? []).sort(
+  const sorted = (parent: string | null) =>
+    (children.get(parent) ?? []).sort(
       (a, b) => Number(!!b.inbox_project) - Number(!!a.inbox_project) || a.child_order - b.child_order,
     );
-    for (const p of list) {
-      out.push({ project: p, depth });
-      walk(p.id, depth + 1);
+  const descendantsOf = (id: string): string[] => sorted(id).flatMap((c) => [c.id, ...descendantsOf(c.id)]);
+
+  const out: Row[] = [];
+  const walk = (parent: string | null, depth: number) => {
+    for (const p of sorted(parent)) {
+      out.push({ project: p, depth, descendants: descendantsOf(p.id) });
+      if (showAll || !collapsed.has(p.id)) walk(p.id, depth + 1);
     }
   };
   walk(null, 0);
@@ -40,6 +46,17 @@ export function DeckPicker({ projects, onStart, onForgetToken }: Props) {
   const existing = new Set(projects.map((p) => p.id));
   // Drop remembered projects that no longer exist.
   const [selected, setSelected] = useState(() => new Set(loadSelectedProjects().filter((id) => existing.has(id))));
+  // Start as collapsed in Todoist; after that, the app remembers its own choice.
+  const [collapsed, setCollapsed] = useState(
+    () => new Set(loadCollapsed() ?? projects.filter((p) => p.is_collapsed).map((p) => p.id)),
+  );
+
+  function toggleCollapsed(id: string) {
+    const next = new Set(collapsed);
+    next.has(id) ? next.delete(id) : next.add(id);
+    setCollapsed(next);
+    saveCollapsed([...next]);
+  }
 
   function toggle(id: string) {
     const next = new Set(selected);
@@ -80,16 +97,33 @@ export function DeckPicker({ projects, onStart, onForgetToken }: Props) {
         onInput={(e) => setQuery((e.target as HTMLInputElement).value)}
       />
       <ul class="projects">
-        {flatten(projects)
+        {flatten(projects, collapsed, query.trim() !== "")
           .filter(({ project }) => normalize(project.name).includes(normalize(query.trim())))
-          .map(({ project, depth }) => (
-          <li key={project.id} style={{ paddingLeft: `${depth * 1.25}rem` }}>
-            <label>
-              <input type="checkbox" checked={selected.has(project.id)} onChange={() => toggle(project.id)} />
-              <span>{project.name}</span>
-            </label>
-          </li>
-        ))}
+          .map(({ project, depth, descendants }) => {
+            const isCollapsed = !query.trim() && collapsed.has(project.id);
+            const hiddenTicked = isCollapsed ? descendants.filter((id) => selected.has(id)).length : 0;
+            return (
+              <li key={project.id} style={{ paddingLeft: `${depth * 1.25}rem` }}>
+                <label>
+                  <input type="checkbox" checked={selected.has(project.id)} onChange={() => toggle(project.id)} />
+                  <span>{project.name}</span>
+                  {hiddenTicked > 0 && <span class="hidden-ticked">{hiddenTicked} ticked</span>}
+                </label>
+                {descendants.length > 0 && !query.trim() && (
+                  <button
+                    class={`chevron${isCollapsed ? " collapsed" : ""}`}
+                    aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${project.name}`}
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleCollapsed(project.id)}
+                  >
+                    <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+                      <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                )}
+              </li>
+            );
+          })}
       </ul>
 
       <div class="sticky-bottom">

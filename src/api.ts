@@ -14,6 +14,7 @@ export type Project = {
   child_order: number;
   inbox_project?: boolean;
   is_archived?: boolean;
+  is_collapsed?: boolean; // collapsed in Todoist's own sidebar
 };
 
 export type Due = {
