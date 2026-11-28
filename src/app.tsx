@@ -57,10 +57,6 @@ export function App() {
 
 type LoaderProps = { token: string; choice: DeckChoice; projects: Project[]; onClose: () => void };
 
-// TEMPORARY safety gate while testing step 2b: auto-complete only touches tasks in this project.
-// Set to null once the user approves running it on real tasks.
-const AUTO_COMPLETE_ONLY_IN: string | null = "Sandbox (todoist-sort)";
-
 const message = (e: unknown) => (e instanceof Error ? e.message : "Could not reach Todoist");
 
 // Loads the deck's tasks (subtasks removed), auto-completes overdue daily/weekly recurring ones,
@@ -80,8 +76,7 @@ function DeckLoader({ token, choice, projects, onClose }: LoaderProps) {
       ]);
       const tasks = all.filter((t) => !t.parent_id);
       const today = todayISO();
-      const gate = AUTO_COMPLETE_ONLY_IN && projects.find((p) => p.name === AUTO_COMPLETE_ONLY_IN)?.id;
-      const candidates = tasks.filter((t) => isAutoCandidate(t, today) && (!AUTO_COMPLETE_ONLY_IN || t.project_id === gate));
+      const candidates = tasks.filter((t) => isAutoCandidate(t, today));
 
       let auto: AutoResult = { done: [], failed: 0 };
       if (candidates.length) {
