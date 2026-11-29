@@ -81,7 +81,8 @@ export const newId = () =>
   });
 
 // uuid: Todoist applies a command only once per uuid, so a resent command (after a lost answer) is harmless.
-export type Command = { type: string; args: Record<string, unknown>; uuid?: string };
+// temp_id: needed by Todoist for commands that create something (e.g. note_add).
+export type Command = { type: string; args: Record<string, unknown>; uuid?: string; temp_id?: string };
 
 // Sends commands through the sync endpoint (up to 100 per call). Returns, for each command, whether it succeeded.
 export async function runCommands(token: string, commands: Command[]): Promise<boolean[]> {
@@ -143,3 +144,16 @@ export const getOverdueAndToday = (token: string) =>
 
 export const getProjectTasks = (token: string, projectId: string) =>
   getAll<Task>(token, "/tasks", { project_id: projectId });
+
+export type ProjectNote = { id: string; project_id: string; content: string; is_deleted?: boolean };
+
+// All project comments in one request (the "notes" resource also returns task comments, which are ignored).
+export async function getProjectNotes(token: string): Promise<ProjectNote[]> {
+  const res = await fetch(`${BASE}/sync`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ sync_token: "*", resource_types: ["notes"] }),
+  });
+  if (!res.ok) throw new ApiError(res.status, `Todoist error ${res.status}`);
+  return ((await res.json()) as { project_notes?: ProjectNote[] }).project_notes ?? [];
+}

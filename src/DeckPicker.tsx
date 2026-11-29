@@ -1,5 +1,7 @@
 import { useState } from "preact/hooks";
 import type { Project } from "./api";
+import { daysBetween, shortDay, todayISO } from "./dates";
+import type { Reviews } from "./reviews";
 import { OutboxBar } from "./OutboxBar";
 import { loadCollapsed, loadSelectedProjects, saveCollapsed, saveSelectedProjects } from "./storage";
 
@@ -7,6 +9,7 @@ export type DeckChoice = { kind: "overdue-today" } | { kind: "projects"; project
 
 type Props = {
   projects: Project[];
+  reviews: Reviews; // last review date per project
   notice: string; // e.g. changes from the last session that were just sent
   onStart: (choice: DeckChoice) => void;
   onForgetToken: () => void;
@@ -43,7 +46,8 @@ function flatten(projects: Project[], collapsed: Set<string>, showAll: boolean):
 // Case- and accent-insensitive: "evolution" finds "ÉVOLUTION", "elec" finds "Électricité".
 const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-export function DeckPicker({ projects, notice, onStart, onForgetToken }: Props) {
+export function DeckPicker({ projects, reviews, notice, onStart, onForgetToken }: Props) {
+  const today = todayISO();
   const [query, setQuery] = useState("");
   const existing = new Set(projects.map((p) => p.id));
   // Drop remembered projects that no longer exist.
@@ -112,8 +116,9 @@ export function DeckPicker({ projects, notice, onStart, onForgetToken }: Props) 
                   <input type="checkbox" checked={selected.has(project.id)} onChange={() => toggle(project.id)} />
                   <span>{project.name}</span>
                   {hiddenTicked > 0 && <span class="hidden-ticked">{hiddenTicked} ticked</span>}
+                  <ReviewDate date={reviews[project.id]?.date} today={today} />
                 </label>
-                {descendants.length > 0 && !query.trim() && (
+                {descendants.length > 0 && !query.trim() ? (
                   <button
                     class={`chevron${isCollapsed ? " collapsed" : ""}`}
                     aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${project.name}`}
@@ -124,6 +129,8 @@ export function DeckPicker({ projects, notice, onStart, onForgetToken }: Props) 
                       <path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
                     </svg>
                   </button>
+                ) : (
+                  <span class="chevron-space" aria-hidden="true" />
                 )}
               </li>
             );
@@ -143,5 +150,16 @@ export function DeckPicker({ projects, notice, onStart, onForgetToken }: Props) 
         </button>
       </div>
     </main>
+  );
+}
+
+// Last review: "today", "yesterday", "22 Nov"; red when more than 7 days ago; a grey dash if never.
+function ReviewDate({ date, today }: { date?: string; today: string }) {
+  if (!date) return <span class="reviewed never" title="Never reviewed">—</span>;
+  const stale = daysBetween(date, today) > 7;
+  return (
+    <span class={`reviewed${stale ? " stale" : ""}`} title={`Last reviewed ${date}`}>
+      {shortDay(date, today)}
+    </span>
   );
 }

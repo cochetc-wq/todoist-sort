@@ -1,5 +1,5 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import {
   dueArg, getProjectTasks, moveCommand, newId, quickAdd, sendCommands, setDueCommand,
   type Command, type Project, type Section, type Task,
@@ -80,11 +80,13 @@ type Props = {
   projects: Project[];
   sections: Section[];
   newTasksInCardProject: boolean; // project decks: New task goes to the card's project; otherwise the Inbox
+  reviewable: string[]; // project decks: these projects get a review date once all their cards are gone through
+  onReviewed: (projectId: string) => void;
   onClose: () => void;
   banner?: ComponentChildren; // shown above the first card until it is decided
 };
 
-export function Deck({ token, tasks, projects, sections, newTasksInCardProject, onClose, banner }: Props) {
+export function Deck({ token, tasks, projects, sections, newTasksInCardProject, reviewable, onReviewed, onClose, banner }: Props) {
   const today = todayISO();
   const pushDay = pushTarget(today); // weekends: the coming Friday; otherwise today + 7
   const mondayDay = nextMonday(today); // → on an undated card
@@ -96,6 +98,20 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
   const [shake, setShake] = useState(false);
   const [panel, setPanel] = useState<"new" | "edit" | null>(null);
   const [toast, setToast] = useState("");
+
+  // A project counts as reviewed once the deck has moved past its last card (at once if it has none).
+  // Undo doesn't take the review back.
+  const reviewed = useRef(new Set<string>());
+  useEffect(() => {
+    for (const projectId of reviewable) {
+      if (reviewed.current.has(projectId)) continue;
+      const lastCard = tasks.reduce((last, t, i) => (t.project_id === projectId ? i : last), -1);
+      if (index > lastCard) {
+        reviewed.current.add(projectId);
+        onReviewed(projectId);
+      }
+    }
+  }, [index]);
 
   const original = tasks[index] as Task | undefined;
   const task = original && (edits.get(original.id) ?? original);

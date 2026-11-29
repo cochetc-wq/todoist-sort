@@ -42,6 +42,15 @@ export function formatDay(iso: string) {
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
 }
 
+// "today", "yesterday" or e.g. "22 Nov" (for review dates).
+export function shortDay(iso: string, today: string) {
+  const ago = daysBetween(iso, today);
+  if (ago === 0) return "today";
+  if (ago === 1) return "yesterday";
+  const { y, m, d } = parse(iso);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}
+
 export const dayOf = (due: Due) => due.date.slice(0, 10);
 export const timeOf = (due: Due) => (due.date.length > 10 ? due.date.slice(11, 16) : "");
 

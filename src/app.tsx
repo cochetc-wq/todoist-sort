@@ -1,4 +1,4 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 import { getOverdueAndToday, getProjectTasks, getProjects, getSections, type Project, type Section, type Task } from "./api";
 import { AutoBanner, type AutoResult } from "./AutoBanner";
 import { autoComplete, isAutoCandidate, undoAutoComplete } from "./autoComplete";
@@ -6,6 +6,7 @@ import { todayISO } from "./dates";
 import { Deck, sortDeck } from "./Deck";
 import { DeckPicker, type DeckChoice } from "./DeckPicker";
 import { startOutbox } from "./outbox";
+import { cachedReviews, loadReviews, markReviewed, type Reviews } from "./reviews";
 import { TokenScreen } from "./TokenScreen";
 import { forgetToken, loadToken, saveToken } from "./storage";
 
@@ -15,6 +16,25 @@ export function App() {
   const [error, setError] = useState("");
   const [deck, setDeck] = useState<DeckChoice | null>(null);
   const [notice, setNotice] = useState("");
+  const [reviews, setReviews] = useState<Reviews>(cachedReviews);
+  const reviewsRef = useRef(reviews);
+
+  // Review dates: refreshed from Todoist on start and each time you come back to the project list.
+  useEffect(() => {
+    if (!token || deck) return;
+    loadReviews(token)
+      .then((r) => {
+        reviewsRef.current = r;
+        setReviews(r);
+      })
+      .catch(() => {}); // offline: the local copy is shown
+  }, [token, deck]);
+
+  function projectReviewed(projectId: string) {
+    const name = projects?.find((p) => p.id === projectId)?.name ?? "project";
+    reviewsRef.current = markReviewed(reviewsRef.current, projectId, name, todayISO());
+    setReviews(reviewsRef.current);
+  }
 
   // On start: first send changes left over from last time (so lists are up to date), then load projects.
   useEffect(() => {
@@ -55,17 +75,19 @@ export function App() {
     );
   }
   if (!projects) return <main class="screen muted">Loading projects…</main>;
-  if (deck) return <DeckLoader token={token} choice={deck} projects={projects} onClose={() => setDeck(null)} />;
-  return <DeckPicker projects={projects} notice={notice} onStart={setDeck} onForgetToken={logout} />;
+  if (deck) {
+    return <DeckLoader token={token} choice={deck} projects={projects} onReviewed={projectReviewed} onClose={() => setDeck(null)} />;
+  }
+  return <DeckPicker projects={projects} reviews={reviews} notice={notice} onStart={setDeck} onForgetToken={logout} />;
 }
 
-type LoaderProps = { token: string; choice: DeckChoice; projects: Project[]; onClose: () => void };
+type LoaderProps = { token: string; choice: DeckChoice; projects: Project[]; onReviewed: (projectId: string) => void; onClose: () => void };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : "Could not reach Todoist");
 
 // Loads the deck's tasks (subtasks removed), auto-completes overdue daily/weekly recurring ones,
 // then shows the rest as a sorted deck.
-function DeckLoader({ token, choice, projects, onClose }: LoaderProps) {
+function DeckLoader({ token, choice, projects, onReviewed, onClose }: LoaderProps) {
   const [data, setData] = useState<{ tasks: Task[]; sections: Section[]; auto: AutoResult } | null>(null);
   const [status, setStatus] = useState("Loading tasks…");
   const [error, setError] = useState("");
@@ -129,6 +151,8 @@ function DeckLoader({ token, choice, projects, onClose }: LoaderProps) {
       projects={projects}
       sections={data.sections}
       newTasksInCardProject={choice.kind === "projects"}
+      reviewable={choice.kind === "projects" ? choice.projectIds : []}
+      onReviewed={onReviewed}
       onClose={onClose}
       banner={<AutoBanner auto={data.auto} onUndoAll={undoAll} />}
     />
