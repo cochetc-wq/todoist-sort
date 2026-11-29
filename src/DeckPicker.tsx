@@ -1,11 +1,13 @@
 import { useState } from "preact/hooks";
 import type { Project } from "./api";
+import { OutboxBar } from "./OutboxBar";
 import { loadCollapsed, loadSelectedProjects, saveCollapsed, saveSelectedProjects } from "./storage";
 
 export type DeckChoice = { kind: "overdue-today" } | { kind: "projects"; projectIds: string[] };
 
 type Props = {
   projects: Project[];
+  notice: string; // e.g. changes from the last session that were just sent
   onStart: (choice: DeckChoice) => void;
   onForgetToken: () => void;
 };
@@ -41,7 +43,7 @@ function flatten(projects: Project[], collapsed: Set<string>, showAll: boolean):
 // Case- and accent-insensitive: "evolution" finds "ÉVOLUTION", "elec" finds "Électricité".
 const normalize = (s: string) => s.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLowerCase();
 
-export function DeckPicker({ projects, onStart, onForgetToken }: Props) {
+export function DeckPicker({ projects, notice, onStart, onForgetToken }: Props) {
   const [query, setQuery] = useState("");
   const existing = new Set(projects.map((p) => p.id));
   // Drop remembered projects that no longer exist.
@@ -68,6 +70,8 @@ export function DeckPicker({ projects, onStart, onForgetToken }: Props) {
   return (
     <main class="screen">
       <h1>Todoist Sort</h1>
+      {notice && <p class="notice" id="notice">{notice}</p>}
+      <OutboxBar />
 
       <button class="primary big" onClick={() => onStart({ kind: "overdue-today" })}>
         Review Overdue + Today

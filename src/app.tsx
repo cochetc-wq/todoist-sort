@@ -5,6 +5,7 @@ import { autoComplete, isAutoCandidate, undoAutoComplete } from "./autoComplete"
 import { todayISO } from "./dates";
 import { Deck, sortDeck } from "./Deck";
 import { DeckPicker, type DeckChoice } from "./DeckPicker";
+import { startOutbox } from "./outbox";
 import { TokenScreen } from "./TokenScreen";
 import { forgetToken, loadToken, saveToken } from "./storage";
 
@@ -13,13 +14,16 @@ export function App() {
   const [projects, setProjects] = useState<Project[] | null>(null);
   const [error, setError] = useState("");
   const [deck, setDeck] = useState<DeckChoice | null>(null);
+  const [notice, setNotice] = useState("");
 
-  // Saved token: load projects on start.
+  // On start: first send changes left over from last time (so lists are up to date), then load projects.
   useEffect(() => {
-    if (!token || projects) return;
-    getProjects(token)
-      .then(setProjects)
-      .catch((e) => setError(e instanceof Error ? e.message : "Could not reach Todoist"));
+    if (!token) return;
+    (async () => {
+      const sent = await startOutbox(token);
+      if (sent) setNotice(`${sent} change${sent === 1 ? " from your last session was" : "s from your last session were"} sent to Todoist.`);
+      if (!projects) setProjects(await getProjects(token));
+    })().catch((e) => setError(e instanceof Error ? e.message : "Could not reach Todoist"));
   }, [token]);
 
   function logout() {
@@ -52,7 +56,7 @@ export function App() {
   }
   if (!projects) return <main class="screen muted">Loading projects…</main>;
   if (deck) return <DeckLoader token={token} choice={deck} projects={projects} onClose={() => setDeck(null)} />;
-  return <DeckPicker projects={projects} onStart={setDeck} onForgetToken={logout} />;
+  return <DeckPicker projects={projects} notice={notice} onStart={setDeck} onForgetToken={logout} />;
 }
 
 type LoaderProps = { token: string; choice: DeckChoice; projects: Project[]; onClose: () => void };

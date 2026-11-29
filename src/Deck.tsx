@@ -1,10 +1,12 @@
 import type { ComponentChildren } from "preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import {
-  dueArg, getProjectTasks, moveCommand, quickAdd, sendCommands, setDueCommand,
+  dueArg, getProjectTasks, moveCommand, newId, quickAdd, sendCommands, setDueCommand,
   type Command, type Project, type Section, type Task,
 } from "./api";
 import { addDays, dayOf, dueLabel, formatDay, nextMonday, pushTarget, timeOf, todayISO } from "./dates";
+import { cancel, enqueue } from "./outbox";
+import { OutboxBar, useOutbox } from "./OutboxBar";
 import { EditPanel, NewTaskPanel } from "./Panels";
 import { Swipeable } from "./Swipeable";
 import { TaskCard, plain } from "./TaskCard";
@@ -12,10 +14,14 @@ import { TaskCard, plain } from "./TaskCard";
 type Priority = Task["priority"];
 
 // Everything that can be undone, newest last.
+// id: the change's id in the outbox. A completion is queued only after its subtasks are looked up
+// (queued); if it is undone before that, it is simply never sent (cancelled).
 type Entry =
-  | { kind: "decide"; key: number; task: Task; priority: Priority; pushTo: string | null }
-  | { kind: "complete"; key: number; task: Task; priority: Priority; subtaskIds: string[] }
-  | { kind: "edit"; key: number; before: Task; after: Task };
+  | { kind: "decide"; id: string; task: Task; priority: Priority; pushTo: string | null }
+  | { kind: "complete"; id: string; task: Task; priority: Priority; subtaskIds: string[]; queued: boolean; cancelled: boolean }
+  | { kind: "edit"; id: string; before: Task; after: Task };
+
+const entryLabel = (e: Entry) => plain(e.kind === "edit" ? e.after.content : e.task.content);
 
 // Oldest due date (and time) first, then higher priority; undated tasks last.
 export function sortDeck(tasks: Task[]) {
@@ -68,9 +74,6 @@ function descendants(all: Task[], id: string): string[] {
   return kids.flatMap((k) => [k.id, ...descendants(all, k.id)]);
 }
 
-type Op = { key: number; label: string; exec: () => Promise<void> };
-type Failure = { op: Op; error: string };
-
 type Props = {
   token: string;
   tasks: Task[];
@@ -94,31 +97,6 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
   const [panel, setPanel] = useState<"new" | "edit" | null>(null);
   const [toast, setToast] = useState("");
 
-  // Saves run one after another in the background, so the next card shows at once.
-  const queue = useRef(Promise.resolve());
-  const nextKey = useRef(0);
-  const [pending, setPending] = useState(0);
-  const [failures, setFailures] = useState<Failure[]>([]);
-
-  function run(op: Op) {
-    setPending((n) => n + 1);
-    queue.current = queue.current.then(async () => {
-      try {
-        await op.exec();
-      } catch (e) {
-        setFailures((f) => [...f, { op, error: e instanceof Error ? e.message : "Could not reach Todoist" }]);
-      } finally {
-        setPending((n) => n - 1);
-      }
-    });
-  }
-
-  function retry() {
-    const ops = failures.map((f) => f.op);
-    setFailures([]);
-    ops.forEach(run);
-  }
-
   const original = tasks[index] as Task | undefined;
   const task = original && (edits.get(original.id) ?? original);
   const current = priority ?? task?.priority ?? 1;
@@ -129,9 +107,10 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
     : dayOf(task.due) < pushDay ? pushDay + (timeOf(task.due) ? `T${task.due.date.slice(11)}` : "")
     : null;
 
-  function record(entry: Entry, label: string, exec: () => Promise<void>) {
+  // Remember it for undo and queue its change (saves are sent in the background; see outbox.ts).
+  function record(entry: Entry, commands: Command[]) {
     setHistory((h) => [...h, entry]);
-    run({ key: entry.key, label, exec });
+    if (commands.length) enqueue({ id: entry.id, label: entryLabel(entry), commands });
   }
 
   function nextCard() {
@@ -153,20 +132,31 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
   // Save the card (with its new date, if any) and go to the next one.
   function decide(date: string | null) {
     if (!task) return;
-    const entry = { kind: "decide", key: nextKey.current++, task, priority: current, pushTo: date } as const;
-    record(entry, plain(task.content), () => sendCommands(token, decideCommands(entry)));
+    const entry = { kind: "decide", id: newId(), task, priority: current, pushTo: date } as const;
+    record(entry, decideCommands(entry));
     nextCard();
   }
 
   function complete() {
     if (!task) return;
-    const entry = { kind: "complete", key: nextKey.current++, task, priority: current, subtaskIds: [] as string[] } as const;
-    record(entry, plain(task.content), async () => {
-      // Completing a one-off task also completes its hidden subtasks; remember them so undo can bring them back.
-      if (!task.due?.is_recurring) entry.subtaskIds.push(...descendants(await getProjectTasks(token, task.project_id), task.id));
-      await sendCommands(token, [...(current !== task.priority ? [priorityCommand(task.id, current)] : []), { type: "item_close", args: { id: task.id } }]);
-    });
+    const entry: Entry = { kind: "complete", id: newId(), task, priority: current, subtaskIds: [], queued: false, cancelled: false };
+    const commands = [...(current !== task.priority ? [priorityCommand(task.id, current)] : []), { type: "item_close", args: { id: task.id } }];
+    setHistory((h) => [...h, entry]);
     nextCard();
+    (async () => {
+      // Completing a one-off task also completes its hidden subtasks; note them first so undo can bring them back.
+      // Without a connection this lookup fails: the task is still completed, but undo then can't reopen subtasks.
+      if (!task.due?.is_recurring) {
+        try {
+          entry.subtaskIds = descendants(await getProjectTasks(token, task.project_id), task.id);
+        } catch {
+          // offline: complete anyway
+        }
+      }
+      if (entry.cancelled) return;
+      entry.queued = true;
+      enqueue({ id: entry.id, label: entryLabel(entry), commands });
+    })();
   }
 
   function saveEdit(after: Task) {
@@ -175,7 +165,7 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
     const commands = editCommands(task, after);
     if (!commands.length) return;
     setEdits((m) => new Map(m).set(after.id, after));
-    record({ kind: "edit", key: nextKey.current++, before: task, after }, plain(after.content), () => sendCommands(token, commands));
+    record({ kind: "edit", id: newId(), before: task, after }, commands);
   }
 
   // Undo the last thing done: an edit is reversed on the current card; a decision or completion goes back one card.
@@ -188,12 +178,13 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
       setIndex((i) => i - 1);
       setPriority(null);
     }
-    if (failures.some((f) => f.op.key === last.key)) {
-      setFailures((f) => f.filter((x) => x.op.key !== last.key)); // never saved: nothing to reverse
+    if (last.kind === "complete" && !last.queued) {
+      last.cancelled = true; // still looking up its subtasks: it will never be sent
       return;
     }
-    // Queued after the original save; commands are built when it runs (a completion learns its subtasks first).
-    run({ key: -1, label: "undo", exec: () => sendCommands(token, revertCommands(last)) });
+    if (cancel(last.id)) return; // not sent yet: dropped, nothing to reverse
+    const commands = revertCommands(last); // queued after the original change
+    if (commands.length) enqueue({ id: newId(), label: `undo of ${entryLabel(last)}`, commands });
   }
 
   // Where a new task goes when its text has no #project.
@@ -214,10 +205,8 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
     setTimeout(() => setToast(""), 5000);
   }
 
-  function close() {
-    if (pending + failures.length > 0 && !confirm("Some changes are not saved to Todoist yet. Leave anyway?")) return;
-    onClose();
-  }
+  // Changes still waiting are kept on the device and sent later, so leaving is always safe.
+  const close = onClose;
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -271,13 +260,13 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
       {toast && <div class="toast" id="toast">{toast}</div>}
     </>
   );
-  const saveBar = <SaveBar pending={pending} failures={failures} onRetry={retry} />;
+  const saveBar = <OutboxBar />;
 
   if (!task) {
     return (
       <>
         {index === 0 && <div class="screen">{banner}</div>}
-        <Summary history={history} saveBar={saveBar} pending={pending} failed={failures.length} buttons={buttons} onClose={close} />
+        <Summary history={history} saveBar={saveBar} buttons={buttons} onClose={close} />
         {overlays}
       </>
     );
@@ -335,30 +324,15 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
   );
 }
 
-function SaveBar({ pending, failures, onRetry }: { pending: number; failures: Failure[]; onRetry: () => void }) {
-  if (failures.length > 0) {
-    return (
-      <div class="save-bar error" id="save-error">
-        <span>
-          Couldn't save {failures.length} change{failures.length === 1 ? "" : "s"} ({failures[0].error}).
-        </span>
-        <button onClick={onRetry} disabled={pending > 0}>Retry</button>
-      </div>
-    );
-  }
-  return pending > 0 ? <div class="save-bar muted" id="saving">Saving…</div> : null;
-}
-
 type SummaryProps = {
   history: Entry[];
   saveBar: ComponentChildren;
   buttons: ComponentChildren;
-  pending: number;
-  failed: number;
   onClose: () => void;
 };
 
-function Summary({ history, saveBar, buttons, pending, failed, onClose }: SummaryProps) {
+function Summary({ history, saveBar, buttons, onClose }: SummaryProps) {
+  const { waiting, rejected } = useOutbox();
   const decided = history.filter((e) => e.kind === "decide");
   const completed = history.filter((e) => e.kind === "complete").length;
   const pushed = decided.filter((d) => d.pushTo).length;
@@ -370,7 +344,7 @@ function Summary({ history, saveBar, buttons, pending, failed, onClose }: Summar
         {decided.length + completed} reviewed · {completed} completed · {pushed} pushed · {prio} priority change{prio === 1 ? "" : "s"}
       </p>
       {saveBar}
-      {pending === 0 && failed === 0 && <p class="muted" id="all-saved">All changes are saved in Todoist.</p>}
+      {waiting === 0 && rejected.length === 0 && <p class="muted" id="all-saved">All changes are saved in Todoist.</p>}
       {buttons}
       <button class="primary big" onClick={onClose}>Back to start</button>
     </main>

@@ -74,19 +74,20 @@ export async function getTasksByIds(token: string, ids: string[]) {
 }
 
 // crypto.randomUUID only exists on https/localhost; this also works when testing over the local network.
-const uuid = () =>
+export const newId = () =>
   "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
     return (c === "x" ? r : (r & 0x3) | 0x8).toString(16);
   });
 
-export type Command = { type: string; args: Record<string, unknown> };
+// uuid: Todoist applies a command only once per uuid, so a resent command (after a lost answer) is harmless.
+export type Command = { type: string; args: Record<string, unknown>; uuid?: string };
 
 // Sends commands through the sync endpoint (up to 100 per call). Returns, for each command, whether it succeeded.
 export async function runCommands(token: string, commands: Command[]): Promise<boolean[]> {
   const ok: boolean[] = [];
   for (let i = 0; i < commands.length; i += 100) {
-    const chunk = commands.slice(i, i + 100).map((c) => ({ ...c, uuid: uuid() }));
+    const chunk = commands.slice(i, i + 100).map((c) => ({ ...c, uuid: c.uuid ?? newId() }));
     const res = await fetch(`${BASE}/sync`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
