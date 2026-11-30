@@ -42,16 +42,22 @@ export async function loadReviews(token: string): Promise<Reviews> {
   return out;
 }
 
-// Record today's review: updates the project's comment, or adds one. Sent through the outbox (works offline).
-export function markReviewed(reviews: Reviews, projectId: string, projectName: string, today: string): Reviews {
-  if (reviews[projectId]?.date === today) return reviews;
+// Record today's review of these projects: updates each project's comment, or adds one.
+// Sent through the outbox as one change (works offline).
+export function markReviewed(reviews: Reviews, projects: { id: string; name: string }[], today: string): Reviews {
+  const todo = projects.filter((p) => reviews[p.id]?.date !== today);
+  if (!todo.length) return reviews;
   const content = PREFIX + today;
-  const noteId = reviews[projectId]?.noteId;
-  const command: Command = noteId
-    ? { type: "note_update", args: { id: noteId, content } }
-    : { type: "note_add", temp_id: newId(), args: { project_id: projectId, content } };
-  enqueue({ id: newId(), label: `review date of ${projectName}`, commands: [command] });
-  const next = { ...reviews, [projectId]: { date: today, noteId } };
+  const next = { ...reviews };
+  const commands: Command[] = todo.map(({ id }) => {
+    const noteId = reviews[id]?.noteId;
+    next[id] = { date: today, noteId };
+    return noteId
+      ? { type: "note_update", args: { id: noteId, content } }
+      : { type: "note_add", temp_id: newId(), args: { project_id: id, content } };
+  });
+  const label = todo.length === 1 ? `review date of ${todo[0].name}` : `review dates of ${todo.length} projects`;
+  enqueue({ id: newId(), label, commands });
   saveCache(next);
   return next;
 }

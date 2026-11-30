@@ -28,3 +28,8 @@ export function loadCollapsed(): string[] | null {
   }
 }
 export const saveCollapsed = (ids: string[]) => localStorage.setItem(COLLAPSED_KEY, JSON.stringify(ids));
+
+// The "Only overdue + today" switch for project decks.
+const ONLY_DUE_KEY = "todoist-sort.onlyDue";
+export const loadOnlyDue = () => localStorage.getItem(ONLY_DUE_KEY) === "1";
+export const saveOnlyDue = (on: boolean) => localStorage.setItem(ONLY_DUE_KEY, on ? "1" : "0");

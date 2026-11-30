@@ -3,7 +3,8 @@ import { getOverdueAndToday, getProjectTasks, getProjects, getSections, type Pro
 import { AutoBanner, type AutoResult } from "./AutoBanner";
 import { autoComplete, isAutoCandidate, undoAutoComplete } from "./autoComplete";
 import { todayISO } from "./dates";
-import { Deck, sortDeck } from "./Deck";
+import { Deck } from "./Deck";
+import { dueByToday, sortDeck, withSubprojects } from "./deckTasks";
 import { DeckPicker, type DeckChoice } from "./DeckPicker";
 import { startOutbox } from "./outbox";
 import { cachedReviews, loadReviews, markReviewed, type Reviews } from "./reviews";
@@ -30,9 +31,9 @@ export function App() {
       .catch(() => {}); // offline: the local copy is shown
   }, [token, deck]);
 
-  function projectReviewed(projectId: string) {
-    const name = projects?.find((p) => p.id === projectId)?.name ?? "project";
-    reviewsRef.current = markReviewed(reviewsRef.current, projectId, name, todayISO());
+  function projectsReviewed(projectIds: string[]) {
+    const reviewedProjects = projectIds.map((id) => ({ id, name: projects?.find((p) => p.id === id)?.name ?? "project" }));
+    reviewsRef.current = markReviewed(reviewsRef.current, reviewedProjects, todayISO());
     setReviews(reviewsRef.current);
   }
 
@@ -76,18 +77,20 @@ export function App() {
   }
   if (!projects) return <main class="screen muted">Loading projects…</main>;
   if (deck) {
-    return <DeckLoader token={token} choice={deck} projects={projects} onReviewed={projectReviewed} onClose={() => setDeck(null)} />;
+    return <DeckLoader token={token} choice={deck} projects={projects} onReviewed={projectsReviewed} onClose={() => setDeck(null)} />;
   }
   return <DeckPicker projects={projects} reviews={reviews} notice={notice} onStart={setDeck} onForgetToken={logout} />;
 }
 
-type LoaderProps = { token: string; choice: DeckChoice; projects: Project[]; onReviewed: (projectId: string) => void; onClose: () => void };
+type LoaderProps = { token: string; choice: DeckChoice; projects: Project[]; onReviewed: (projectIds: string[]) => void; onClose: () => void };
 
 const message = (e: unknown) => (e instanceof Error ? e.message : "Could not reach Todoist");
 
-// Loads the deck's tasks (subtasks removed), auto-completes overdue daily/weekly recurring ones,
-// then shows the rest as a sorted deck.
+// Loads the deck's tasks (subtasks removed; a ticked project brings its subprojects), auto-completes overdue
+// daily/weekly recurring ones, then shows the rest as a sorted deck.
 function DeckLoader({ token, choice, projects, onReviewed, onClose }: LoaderProps) {
+  const [projectIds] = useState(() => (choice.kind === "projects" ? withSubprojects(projects, choice.projectIds) : []));
+  const onlyDue = choice.kind === "projects" && choice.onlyDue;
   const [data, setData] = useState<{ tasks: Task[]; sections: Section[]; auto: AutoResult } | null>(null);
   const [status, setStatus] = useState("Loading tasks…");
   const [error, setError] = useState("");
@@ -97,11 +100,12 @@ function DeckLoader({ token, choice, projects, onReviewed, onClose }: LoaderProp
       const [all, sections] = await Promise.all([
         choice.kind === "overdue-today"
           ? getOverdueAndToday(token)
-          : Promise.all(choice.projectIds.map((id) => getProjectTasks(token, id))).then((lists) => lists.flat()),
+          : Promise.all(projectIds.map((id) => getProjectTasks(token, id))).then((lists) => lists.flat()),
         getSections(token),
       ]);
-      const tasks = all.filter((t) => !t.parent_id);
       const today = todayISO();
+      const topLevel = all.filter((t) => !t.parent_id);
+      const tasks = onlyDue ? dueByToday(topLevel, today) : topLevel;
       const candidates = tasks.filter((t) => isAutoCandidate(t, today));
 
       let auto: AutoResult = { done: [], failed: 0 };
@@ -151,7 +155,7 @@ function DeckLoader({ token, choice, projects, onReviewed, onClose }: LoaderProp
       projects={projects}
       sections={data.sections}
       newTasksInCardProject={choice.kind === "projects"}
-      reviewable={choice.kind === "projects" ? choice.projectIds : []}
+      reviewable={onlyDue ? [] : projectIds} // a partial review (only overdue + today) doesn't count
       onReviewed={onReviewed}
       onClose={onClose}
       banner={<AutoBanner auto={data.auto} onUndoAll={undoAll} />}

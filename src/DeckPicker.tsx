@@ -1,11 +1,13 @@
 import { useState } from "preact/hooks";
 import type { Project } from "./api";
 import { daysBetween, shortDay, todayISO } from "./dates";
+import { withSubprojects } from "./deckTasks";
 import type { Reviews } from "./reviews";
 import { OutboxBar } from "./OutboxBar";
-import { loadCollapsed, loadSelectedProjects, saveCollapsed, saveSelectedProjects } from "./storage";
+import { loadCollapsed, loadOnlyDue, loadSelectedProjects, saveCollapsed, saveOnlyDue, saveSelectedProjects } from "./storage";
 
-export type DeckChoice = { kind: "overdue-today" } | { kind: "projects"; projectIds: string[] };
+// projectIds: the ticked projects (their subprojects are added when the deck loads).
+export type DeckChoice = { kind: "overdue-today" } | { kind: "projects"; projectIds: string[]; onlyDue: boolean };
 
 type Props = {
   projects: Project[];
@@ -56,6 +58,11 @@ export function DeckPicker({ projects, reviews, notice, onStart, onForgetToken }
   const [collapsed, setCollapsed] = useState(
     () => new Set(loadCollapsed() ?? projects.filter((p) => p.is_collapsed).map((p) => p.id)),
   );
+
+  const [onlyDue, setOnlyDue] = useState(loadOnlyDue);
+  // Subprojects of a ticked project are reviewed with it: shown with a greyed tick.
+  const included = new Set(withSubprojects(projects, [...selected]));
+  const extra = included.size - selected.size;
 
   function toggleCollapsed(id: string) {
     const next = new Set(collapsed);
@@ -110,10 +117,16 @@ export function DeckPicker({ projects, reviews, notice, onStart, onForgetToken }
           .map(({ project, depth, descendants }) => {
             const isCollapsed = !query.trim() && collapsed.has(project.id);
             const hiddenTicked = isCollapsed ? descendants.filter((id) => selected.has(id)).length : 0;
+            const viaParent = !selected.has(project.id) && included.has(project.id);
             return (
               <li key={project.id} style={{ paddingLeft: `${depth * 1.25}rem` }}>
-                <label>
-                  <input type="checkbox" checked={selected.has(project.id)} onChange={() => toggle(project.id)} />
+                <label class={viaParent ? "included" : undefined} title={viaParent ? "Included with its parent project" : undefined}>
+                  <input
+                    type="checkbox"
+                    checked={selected.has(project.id) || viaParent}
+                    disabled={viaParent}
+                    onChange={() => toggle(project.id)}
+                  />
                   <span>{project.name}</span>
                   {hiddenTicked > 0 && <span class="hidden-ticked">{hiddenTicked} ticked</span>}
                   <ReviewDate date={reviews[project.id]?.date} today={today} />
@@ -138,12 +151,26 @@ export function DeckPicker({ projects, reviews, notice, onStart, onForgetToken }
       </ul>
 
       <div class="sticky-bottom">
+        <label class="only-due">
+          <input
+            type="checkbox"
+            id="only-due"
+            checked={onlyDue}
+            onChange={() => {
+              setOnlyDue(!onlyDue);
+              saveOnlyDue(!onlyDue);
+            }}
+          />
+          Only overdue + today
+        </label>
         <button
           class="primary big"
+          id="review-projects"
           disabled={selected.size === 0}
-          onClick={() => onStart({ kind: "projects", projectIds: [...selected] })}
+          onClick={() => onStart({ kind: "projects", projectIds: [...selected], onlyDue })}
         >
           Review {selected.size} project{selected.size === 1 ? "" : "s"}
+          {extra > 0 && ` (+${extra} subproject${extra === 1 ? "" : "s"})`}
         </button>
         <button class="link" onClick={onForgetToken}>
           Forget token

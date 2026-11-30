@@ -227,3 +227,13 @@ mark { color: inherit; border-radius: 4px; }
 .reviewed { margin-left: auto; font-size: 0.8rem; color: var(--muted); white-space: nowrap; }
 .reviewed.stale { color: var(--error); font-weight: 600; }
 .chevron-space { flex: none; width: 2.75rem; }
+
+/* Subprojects reviewed with their ticked parent */
+.projects label.included { cursor: default; }
+.projects label.included > span:nth-of-type(1) { color: var(--muted); }
+.projects input:disabled { opacity: 0.5; }
+.only-due { align-self: stretch; display: flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.25rem 0 0.5rem; cursor: pointer; }
+.only-due input { width: 1.2rem; height: 1.2rem; accent-color: var(--accent); }
+/* P1 / P2 cards still to go in the deck */
+.p1-text { color: #d1453b; }
+.p2-text { color: #eb8909; }

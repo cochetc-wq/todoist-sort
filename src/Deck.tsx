@@ -23,13 +23,6 @@ type Entry =
 
 const entryLabel = (e: Entry) => plain(e.kind === "edit" ? e.after.content : e.task.content);
 
-// Oldest due date (and time) first, then higher priority; undated tasks last.
-export function sortDeck(tasks: Task[]) {
-  return [...tasks].sort(
-    (a, b) => (a.due?.date ?? "9999").localeCompare(b.due?.date ?? "9999") || b.priority - a.priority,
-  );
-}
-
 const priorityCommand = (id: string, priority: Priority): Command => ({ type: "item_update", args: { id, priority } });
 
 // The change for a ← / → decision (none when nothing changed); with revert, the change that undoes it.
@@ -81,7 +74,7 @@ type Props = {
   sections: Section[];
   newTasksInCardProject: boolean; // project decks: New task goes to the card's project; otherwise the Inbox
   reviewable: string[]; // project decks: these projects get a review date once all their cards are gone through
-  onReviewed: (projectId: string) => void;
+  onReviewed: (projectIds: string[]) => void;
   onClose: () => void;
   banner?: ComponentChildren; // shown above the first card until it is decided
 };
@@ -103,14 +96,13 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
   // Undo doesn't take the review back.
   const reviewed = useRef(new Set<string>());
   useEffect(() => {
-    for (const projectId of reviewable) {
-      if (reviewed.current.has(projectId)) continue;
+    const now = reviewable.filter((projectId) => {
+      if (reviewed.current.has(projectId)) return false;
       const lastCard = tasks.reduce((last, t, i) => (t.project_id === projectId ? i : last), -1);
-      if (index > lastCard) {
-        reviewed.current.add(projectId);
-        onReviewed(projectId);
-      }
-    }
+      return index > lastCard;
+    });
+    now.forEach((projectId) => reviewed.current.add(projectId));
+    if (now.length) onReviewed(now); // one save for all of them (e.g. many empty subprojects at the start)
   }, [index]);
 
   const original = tasks[index] as Task | undefined;
@@ -290,12 +282,19 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
 
   const projectName = projects.find((p) => p.id === task.project_id)?.name ?? "";
   const sectionName = sections.find((s) => s.id === task.section_id)?.name;
+  // P1 and P2 cards still to go, this one included (with its priority as changed on screen).
+  const ahead = [current, ...tasks.slice(index + 1).map((t) => t.priority)];
+  const p1Left = ahead.filter((p) => p === 4).length;
+  const p2Left = ahead.filter((p) => p === 3).length;
   const pushHint = !pushTo ? "next (already later)" : task.due ? `push to ${formatDay(pushDay)}` : formatDay(mondayDay);
 
   return (
     <main class="screen deck">
       <div class="deck-top">
-        <span class="muted" id="progress">{index + 1} / {tasks.length}</span>
+        <span class="muted" id="progress">
+          {index + 1} / {tasks.length}
+          <span id="prio-left"> · <b class="p1-text">{p1Left} P1</b> · <b class="p2-text">{p2Left} P2</b> to go</span>
+        </span>
         <button class="link" onClick={close}>Close (Esc)</button>
       </div>
       {saveBar}

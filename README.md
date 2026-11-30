@@ -8,7 +8,7 @@ A small web app for reviewing your Todoist tasks one card at a time, by swiping 
 - Buttons for **Undo**, **New task** (with Todoist-style dates, `p1`–`p4` and a `#project` picker), **Edit** and **Done**
 - Overdue daily and weekly recurring tasks can be completed automatically when a deck loads, with "Undo all"
 
-Review either *Overdue + Today* or a selection of projects. Subtasks are not shown.
+Review either *Overdue + Today* or a selection of projects (a ticked project brings its subprojects; a switch limits it to overdue + today tasks). Cards come P1 first, then oldest date first. Subtasks are not shown.
 
 ## Privacy
 
