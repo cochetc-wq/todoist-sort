@@ -151,6 +151,9 @@ export function EditPanel({ task, projects, onSave, onClose }: EditProps) {
   const [content, setContent] = useState(task.content);
   const [description, setDescription] = useState(task.description);
   const [date, setDate] = useState(task.due ? dayOf(task.due) : "");
+  // Safari keeps showing a date in a field emptied from code, and then silently blocks Save as "invalid".
+  // So "No date" swaps in a fresh, empty date field.
+  const [cleared, setCleared] = useState(0);
   const [projectId, setProjectId] = useState(task.project_id);
 
   function save(e: Event) {
@@ -185,13 +188,20 @@ export function EditPanel({ task, projects, onSave, onClose }: EditProps) {
           Description
           <textarea id="edit-description" rows={4} value={description} onInput={(e) => setDescription((e.target as HTMLTextAreaElement).value)} />
         </label>
-        <label>
-          Due date {task.due?.is_recurring && <span class="muted small">(repeats {task.due.string}; the repeat is kept)</span>}
+        {/* The date row is outside the label: inside it, clicking "No date" would also put the cursor in the date field. */}
+        <div class="field">
+          <label for="edit-date">
+            Due date {task.due?.is_recurring && <span class="muted small">(repeats {task.due.string}; the repeat is kept)</span>}
+          </label>
           <span class="date-row">
-            <input id="edit-date" type="date" value={date} onInput={(e) => setDate((e.target as HTMLInputElement).value)} />
-            {date && <button type="button" class="link" onClick={() => setDate("")}>No date</button>}
+            <input key={cleared} id="edit-date" type="date" value={date} onInput={(e) => setDate((e.target as HTMLInputElement).value)} />
+            {date ? (
+              <button type="button" class="link" onClick={() => { setDate(""); setCleared((n) => n + 1); }}>No date</button>
+            ) : (
+              <span class="muted small" id="no-date-note">No date</span> // Safari shows today's date in an empty field
+            )}
           </span>
-        </label>
+        </div>
         <label>
           Project
           <select id="edit-project" value={projectId} onChange={(e) => setProjectId((e.target as HTMLSelectElement).value)}>
