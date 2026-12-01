@@ -248,10 +248,10 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
 
   const buttons = (
     <div class="actions">
-      <button id="btn-undo" disabled={history.length === 0} onClick={undo}><span aria-hidden="true">↶</span>Undo<kbd>Z</kbd></button>
-      <button id="btn-new" onClick={() => setPanel("new")}><span aria-hidden="true">＋</span>New<kbd>N</kbd></button>
-      <button id="btn-edit" disabled={!task} onClick={() => setPanel("edit")}><span aria-hidden="true">✎</span>Edit<kbd>E</kbd></button>
-      <button id="btn-complete" disabled={!task} onClick={complete}><span aria-hidden="true">✓</span>Done<kbd>C</kbd></button>
+      <button id="btn-undo" disabled={history.length === 0} onClick={undo}><Icon d="M7.5 4.5 4 8l3.5 3.5M4 8h8a4 4 0 0 1 0 8H9" />Undo<kbd>Z</kbd></button>
+      <button id="btn-new" onClick={() => setPanel("new")}><Icon d="M10 4v12M4 10h12" />New<kbd>N</kbd></button>
+      <button id="btn-edit" disabled={!task} onClick={() => setPanel("edit")}><Icon d="M13.5 3.5l3 3L7 16H4v-3zM11.5 5.5l3 3" />Edit<kbd>E</kbd></button>
+      <button id="btn-complete" disabled={!task} onClick={complete}><Icon d="M4 10.5l4 4 8-9" />Done<kbd>C</kbd></button>
     </div>
   );
   const overlays = (
@@ -336,6 +336,15 @@ export function Deck({ token, tasks, projects, sections, newTasksInCardProject, 
       </div>
       {overlays}
     </main>
+  );
+}
+
+// Outline icon for the button bar: one stroke weight (1.5px, matching the regular-weight labels), coloured by the button.
+function Icon({ d }: { d: string }) {
+  return (
+    <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d={d} />
+    </svg>
   );
 }
 
